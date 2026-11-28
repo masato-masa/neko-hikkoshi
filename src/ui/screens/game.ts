@@ -1,11 +1,12 @@
 import { type Board, DX, DY, type Dir, isWon, starsFor, stepOnce, walkPath } from '../../engine.ts';
 import { boardOf, getLevel, nextLevelId } from '../../levels.ts';
-import { deadSquares, hintFrom, isDeadlock, solve } from '../../solver.ts';
+import { deadSquares, isDeadlock } from '../../solver.ts';
 import { iconBack, iconGear, iconHelp, iconHint, iconReset, iconUndo } from '../icons.ts';
 import { boxArt, catArt, catHappyUrl, catUrl, markArt } from '../sprites.ts';
 import { openHelpSheet, openSettingsSheet } from '../sheets.ts';
 import { sfx } from '../sfx.ts';
-import { settings } from '../storage.ts';
+import { SolverClient } from '../solverClient.ts';
+import { settings, tips } from '../storage.ts';
 import type { Deps } from '../types.ts';
 
 const SWIPE_PX = 7;
@@ -15,8 +16,8 @@ const ARROW_DEG = [0, 90, 180, 270];
 /** 面ごとの最初のひとこと（教える順: 押す → 曲がる → 壁ぎわ → 順番） */
 const INTRO: Record<string, string> = {
   '1-1': 'スワイプで あるく。はこの うしろから おして、にくきゅうの マスへ',
-  '2-1': 'はこを まげたいときは、うしろへ まわりこんでから おす',
-  '3-1': 'かべに ぴったりの はこは、かべぞいにしか うごかせないよ',
+  '1-2': 'はこを まげたいときは、うしろへ まわりこんでから おす',
+  '1-3': 'かべに ぴったりの はこは、かべぞいにしか うごかせないよ',
   '4-1': 'はこは ひとつずつ。じゃまなら さきに どかそう',
 };
 
@@ -37,6 +38,7 @@ export function renderGame(root: HTMLElement, levelId: string, deps: Deps): () =
   const { w, h } = board;
   const dead = deadSquares(board);
   const next = nextLevelId(level.id);
+  const solver = new SolverClient(level.rows);
 
   let player = board.start;
   let boxes = board.boxes.slice();
@@ -78,7 +80,6 @@ export function renderGame(root: HTMLElement, levelId: string, deps: Deps): () =
         </div>
         <div class="status-bar">
           <span class="stat"><span class="stat-label">おした</span><span class="stat-num pushes">0</span><span class="stat-label">/ さいたん ${level.par}</span></span>
-          <span class="stat"><span class="stat-label">あるいた</span><span class="stat-num steps">0</span></span>
         </div>
       </header>
       <div class="board-wrap">
@@ -126,7 +127,6 @@ export function renderGame(root: HTMLElement, levelId: string, deps: Deps): () =
   const arrowEl = q<SVGElement>('.hint-arrow');
   const noteEl = q<HTMLElement>('.note');
   const pushesEl = q<HTMLElement>('.pushes');
-  const stepsEl = q<HTMLElement>('.steps');
   const undoBtn = q<HTMLButtonElement>('.undo-btn');
   const msg = q<HTMLElement>('.game-message');
   const cellEls = Array.from(fieldEl.querySelectorAll<HTMLElement>('.cell'));
@@ -147,7 +147,6 @@ export function renderGame(root: HTMLElement, levelId: string, deps: Deps): () =
       boxEls[k]!.classList.toggle('on', board.goal[p] === 1);
     });
     pushesEl.textContent = String(pushes);
-    stepsEl.textContent = String(steps);
     undoBtn.disabled = history.length === 0;
   }
   sync();
@@ -195,12 +194,18 @@ export function renderGame(root: HTMLElement, levelId: string, deps: Deps): () =
     const snap = { p: player, b: boxes.slice() };
     checkTimer = window.setTimeout(() => {
       if (disposed) return;
-      const s = solve(board, { player: snap.p, boxes: snap.b, maxNodes: 40000 });
-      if (!s.ok && !s.capped && snap.b.join() === boxes.join()) setWarn(true);
-      else if (s.ok) setWarn(false);
+      void solver.check(snap.p, snap.b).then((s) => {
+        if (s === 'cancelled' || disposed || snap.b.join() !== boxes.join()) return;
+        if (s.solvable) setWarn(false);
+        else if (!s.capped) setWarn(true);
+      });
     }, 260);
   }
-  if (INTRO[level.id]) say(INTRO[level.id]!, 6500);
+  // 最初のひとことは、その面を初めて開いたときの 1 回だけ（2 回目以降は出さない）
+  if (INTRO[level.id] && !tips.seen(level.id)) {
+    say(INTRO[level.id]!, 6500);
+    tips.mark(level.id);
+  }
 
   // ---- 動き ----
   function clearHint(): void {
@@ -254,6 +259,8 @@ export function renderGame(root: HTMLElement, levelId: string, deps: Deps): () =
       return false;
     }
     clearHint();
+    solver.cancel('hint');
+    endHint();
     if (!warnOn) noteEl.classList.remove('show');
     const hist: Hist = { player, box: -1, from: -1 };
     player = r.player;
@@ -277,7 +284,6 @@ export function renderGame(root: HTMLElement, levelId: string, deps: Deps): () =
     } else sfx.step();
     history.push(hist);
     pushesEl.textContent = String(pushes);
-    stepsEl.textContent = String(steps);
     undoBtn.disabled = false;
     if (r.push && isWon(board, boxes)) {
       cleared = true;
@@ -366,6 +372,8 @@ export function renderGame(root: HTMLElement, levelId: string, deps: Deps): () =
     player = s.player;
     sfx.undo();
     clearHint();
+    solver.cancel('hint');
+    endHint();
     sync(160);
     readyAt = performance.now() + 60;
     checkDeadlock();
@@ -389,29 +397,47 @@ export function renderGame(root: HTMLElement, levelId: string, deps: Deps): () =
     readyAt = 0;
     catFace(false);
     clearHint();
+    solver.cancel('hint');
+    solver.cancel('check');
+    endHint();
     setWarn(false);
     noteEl.classList.remove('show');
     sync();
   }
 
+  const hintBtn = q<HTMLButtonElement>('.hint-btn');
+  let hintBusy = 0;
+  function endHint(): void {
+    window.clearTimeout(hintBusy);
+    hintBusy = 0;
+    hintBtn.classList.remove('busy');
+  }
   function hint(): void {
     if (cleared || !msg.hidden) return;
     cancelAuto();
-    const r = hintFrom(board, player, boxes);
-    if (r === 'stuck') {
-      setWarn(true);
-      return;
-    }
-    if (r === 'unknown') {
-      say('ヒントを けいさんできなかった。すこし すすめてから もういちど');
-      return;
-    }
-    clearHint();
-    arrowEl.style.setProperty('--deg', `${ARROW_DEG[r.dir]}deg`);
-    arrowEl.removeAttribute('hidden');
-    const k = boxes.indexOf(r.box);
-    if (k >= 0) boxEls[k]!.classList.add('hint');
-    later(clearHint, 3500);
+    const snap = { p: player, b: boxes.slice() };
+    endHint();
+    // 重い面では答えが出るまで少しかかる。0.2 秒たっても出ないときだけ「かんがえ中」を見せる。
+    hintBusy = window.setTimeout(() => hintBtn.classList.add('busy'), 200);
+    void solver.hint(snap.p, snap.b).then((r) => {
+      if (r === 'cancelled' || disposed) return;
+      endHint();
+      if (snap.p !== player || snap.b.join() !== boxes.join()) return; // 待つあいだに動いた
+      if (r === 'stuck') {
+        setWarn(true);
+        return;
+      }
+      if (r === 'unknown') {
+        say('ヒントを けいさんできなかった。すこし すすめてから もういちど');
+        return;
+      }
+      clearHint();
+      arrowEl.style.setProperty('--deg', `${ARROW_DEG[r.dir]}deg`);
+      arrowEl.removeAttribute('hidden');
+      const k = boxes.indexOf(r.box);
+      if (k >= 0) boxEls[k]!.classList.add('hint');
+      later(clearHint, 3500);
+    });
   }
 
   // ---- 入力 ----
@@ -489,6 +515,8 @@ export function renderGame(root: HTMLElement, levelId: string, deps: Deps): () =
 
   return () => {
     disposed = true;
+    endHint();
+    solver.dispose();
     timers.forEach((t) => window.clearTimeout(t));
     window.clearTimeout(noteTimer);
     window.clearTimeout(checkTimer);

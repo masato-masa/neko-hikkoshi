@@ -8,7 +8,7 @@
 import { type Board, type Dir, isWon, parseRows, stepOnce } from '../src/engine.ts';
 import data from '../src/levels.json' with { type: 'json' };
 import { deadSquares, hintFrom, isDeadlock, solve } from '../src/solver.ts';
-import { SPECS, generate } from './gen-core.ts';
+import { WORLD_SPECS, difficulty, generate, turnsOf } from './gen-core.ts';
 
 let ng = 0;
 const t0 = Date.now();
@@ -65,10 +65,15 @@ function playHints(b: Board, perStep: boolean): { ok: boolean; pushes: number; w
   return { ok: isWon(b, boxes), pushes, why: '最後まで届かない' };
 }
 
-(data as { name: string; levels: { id: string; seed: number; par: number; steps: number; nodes: number; score: number; rows: string[] }[] }[]).forEach((w, wi) => {
-  const sp = SPECS[wi]!;
-  let prevScore = -1;
-  for (const l of w.levels) {
+type Lv = { id: string; room: string; seed: number; par: number; steps: number; nodes: number; turns: number; score: number; rows: string[] };
+let fourBox = 0;
+(data as { name: string; levels: Lv[] }[]).forEach((w, wi) => {
+  let prevD = -1;
+  let prevPar = -1;
+  const parCount = new Map<number, number>();
+  const rooms = new Set<string>();
+  for (const [li, l] of w.levels.entries()) {
+    const sp = WORLD_SPECS[wi]!.levels[li]!;
     nLevels++;
     const problems: string[] = [];
     const b = parseRows(l.rows);
@@ -120,26 +125,47 @@ function playHints(b: Board, perStep: boolean): { ok: boolean; pushes: number; w
     }
     // seed から再現
     const g = generate(sp, l.seed);
-    if (!g || g.rows.join('/') !== l.rows.join('/') || g.par !== l.par) problems.push('seed から再現できない');
+    if (!g || g.rows.join('/') !== l.rows.join('/') || g.par !== l.par || g.turns !== l.turns) problems.push('seed から再現できない');
     else seedOk++;
     const k = l.rows.join('/');
     if (seen.has(k)) problems.push('重複');
     seen.add(k);
-    if (l.score < prevScore) problems.push(`易しい順でない（score ${l.score} < ${prevScore}）`);
-    prevScore = l.score;
+    // 易しい順: par は減らない、体感（par + 曲がり 2 倍 + ノード数の対数）は必ず増える。par の同じ面は 1 ワールドに 2 つまで。
+    const D = difficulty(l.par, l.turns, l.nodes);
+    if (l.par < prevPar) problems.push(`par が下がる（${l.par} < ${prevPar}）`);
+    if (D <= prevD) problems.push(`体感の難しさが増えない（${D.toFixed(1)} <= ${prevD.toFixed(1)}）`);
+    prevD = D;
+    prevPar = l.par;
+    parCount.set(l.par, (parCount.get(l.par) ?? 0) + 1);
+    if (parCount.get(l.par)! > 2) problems.push(`par ${l.par} が 3 面以上`);
+    rooms.add(l.room);
+    // 部屋は長方形ではない（内側の床が (w-2)×(h-2) を満たさない）
+    let floorN = 0;
+    for (let i = 0; i < b.w * b.h; i++) if (!b.wall[i]) floorN++;
+    if (floorN >= (b.w - 2) * (b.h - 2)) problems.push('部屋が長方形');
+    if (turnsOf(b, s.ok ? s.pushList : []) !== l.turns) problems.push('曲がり回数が違う');
+    if (b.boxes.length === 4) fourBox++;
     if (problems.length) {
       ng++;
       console.log(`NG ${l.id}: ${problems.join(' / ')}`);
     }
-    rowsOut.push(`${l.id.padEnd(4)} ${b.w}x${b.h} 箱${b.boxes.length} par ${String(l.par).padStart(2)} 歩 ${String(l.steps).padStart(3)} nodes ${String(l.nodes).padStart(6)} score ${l.score}`);
+    rowsOut.push(`${l.id.padEnd(4)} ${l.room.padEnd(6, '　')} ${b.w}x${b.h} 箱${b.boxes.length} par ${String(l.par).padStart(2)} 曲がり ${String(l.turns).padStart(2)} 歩 ${String(l.steps).padStart(3)} nodes ${String(l.nodes).padStart(6)} D ${D.toFixed(1)}`);
+  }
+  if (rooms.size < 4) {
+    ng++;
+    console.log(`NG W${wi + 1}: 部屋の形が ${rooms.size} 種類しかない`);
   }
 });
+if (fourBox < 3) {
+  ng++;
+  console.log(`NG 4 箱の面が ${fourBox}（3 以上のはず）`);
+}
 if (process.argv.includes('-v')) console.log(rowsOut.join('\n'));
 if (nLevels !== 40) {
   ng++;
   console.log(`NG 面の数が ${nLevels}（40 のはず）`);
 }
 console.log(
-  `${nLevels} 面 / NG ${ng} / 解ける ${nLevels - ng} / seed 再現 ${seedOk} / ヒント完走 ${hintOk}（1 歩ごと ${hintStepOk}）/ 枝刈り検算 ${pruneChecked} / 最大 nodes ${maxNodes}（${Date.now() - t0}ms）`,
+  `${nLevels} 面 / NG ${ng} / 解ける ${nLevels - ng} / seed 再現 ${seedOk} / ヒント完走 ${hintOk}（1 歩ごと ${hintStepOk}）/ 枝刈り検算 ${pruneChecked} / 4 箱 ${fourBox} / 最大 nodes ${maxNodes}（${Date.now() - t0}ms）`,
 );
 process.exit(ng ? 1 : 0);

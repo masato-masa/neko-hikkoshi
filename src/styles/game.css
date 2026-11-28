@@ -267,3 +267,27 @@
   display: grid;
   gap: 8px;
 }
+
+/* ヒントを計算しているあいだ（重い面だけ）、電球がゆっくり脈打つ */
+.hint-btn.busy svg {
+  animation: busy 650ms ease-in-out infinite alternate;
+}
+@keyframes busy {
+  from {
+    opacity: 1;
+    transform: scale(1);
+  }
+  to {
+    opacity: 0.35;
+    transform: scale(0.88);
+  }
+}
+
+/* クリアの窓: ぼかしと大きな影をやめて軽く */
+.game-message {
+  backdrop-filter: none;
+  background: rgb(246 245 239 / 0.82);
+}
+.game-message .sheet {
+  box-shadow: 0 2px 10px rgb(115 80 86 / 0.12);
+}

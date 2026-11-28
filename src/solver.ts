@@ -33,6 +33,34 @@ export function deadSquares(b: Board): Uint8Array {
   return dead;
 }
 
+/** 箱 1 個を目印へ運ぶ最少の押し数（他の箱は無いものとして）。届かない = 255。ソルバーの下限見積もりに使う。 */
+export function pushDists(b: Board): Uint8Array {
+  const d = new Uint8Array(b.w * b.h).fill(255);
+  const q: number[] = [];
+  for (const g of b.goals) {
+    d[g] = 0;
+    q.push(g);
+  }
+  for (let qi = 0; qi < q.length; qi++) {
+    const x = q[qi]!;
+    const xx = x % b.w;
+    const xy = (x / b.w) | 0;
+    for (let k = 0; k < 4; k++) {
+      const yx = xx - DX[k]!;
+      const yy = xy - DY[k]!;
+      const px = yx - DX[k]!;
+      const py = yy - DY[k]!;
+      if (yx < 0 || yy < 0 || yx >= b.w || yy >= b.h || px < 0 || py < 0 || px >= b.w || py >= b.h) continue;
+      const y = yy * b.w + yx;
+      const p = py * b.w + px;
+      if (d[y] !== 255 || b.wall[y] || b.wall[p]) continue;
+      d[y] = d[x]! + 1;
+      q.push(y);
+    }
+  }
+  return d;
+}
+
 /** デッドロック（目印に乗っていない箱が、もう動かせない / 目印へ届かない）かどうか。 */
 export function isDeadlock(b: Board, dead: Uint8Array, boxes: number[]): boolean {
   for (const p of boxes) if (dead[p] && !b.goal[p]) return true;
@@ -202,6 +230,12 @@ export function solve(b: Board, opts: SolveOpts = {}): Solution {
   const maxNodes = opts.maxNodes ?? 400000;
   const prune = opts.prune ?? true;
   const dead = deadSquares(b);
+  const pd = pushDists(b);
+  const hOf = (bx: number[]): number => {
+    let h = 0;
+    for (const p of bx) h += pd[p]!;
+    return h;
+  };
   const p0 = opts.player ?? b.start;
   const boxes0 = (opts.boxes ?? b.boxes).slice();
   if (boxes0.every((p) => b.goal[p])) return { ...NONE, ok: true, pushes: 0, steps: 0 };
@@ -215,7 +249,8 @@ export function solve(b: Board, opts: SolveOpts = {}): Solution {
   best.set(stateKey(boxes0, p0), 0);
   const nCost: number[] = [0];
   const heap = new Heap();
-  heap.push(0, 0);
+  const nH: number[] = [hOf(boxes0)];
+  heap.push(nH[0]! * PUSH_COST * 1024, 0);
   let nodes = 0;
   let goalNode = -1;
   const occ = new Uint8Array(b.w * b.h);
@@ -262,7 +297,10 @@ export function solve(b: Board, opts: SolveOpts = {}): Solution {
         nParent.push(id);
         nPush.push({ from: p, dir: d as Dir });
         nCost.push(nc);
-        heap.push(nc, nid);
+        const nh = hOf(nb);
+        nH.push(nh);
+        // f = g + h（h は押し数の下限 × PUSH_COST）。同じ f なら押し数が多い（深い）ほうを先に
+        heap.push((nc + nh * PUSH_COST) * 1024 - Math.floor(nc / PUSH_COST), nid);
       }
     }
   }

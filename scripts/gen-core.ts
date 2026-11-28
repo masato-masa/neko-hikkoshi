@@ -1,7 +1,8 @@
-// 面の作り方。ゴールに箱を置いた状態から「引く」（押しの逆再生）で箱を引き出して配置し、
-// ソルバーで検証して通ったものだけ採用する。乱数は seed から決まるので、同じ seed なら同じ面になる。
+// 面の作り方。壁で作った部屋の形（rooms.ts）を選び、目印に箱を置いた状態から「引く」（押しの逆再生）で
+// 箱を引き出して配置し、ソルバーで検証して通ったものだけ採用する。乱数は seed から決まるので、同じ seed なら同じ面になる。
 import { DX, DY, parseRows, toRows } from '../src/engine.ts';
-import { isDeadlock, deadSquares, pushOptions, reach, solve } from '../src/solver.ts';
+import { deadSquares, isDeadlock, pushOptions, reach, solve } from '../src/solver.ts';
+import { ROOMS } from './rooms.ts';
 
 export const mulberry = (seed: number) => () => {
   seed = (seed + 0x6d2b79f5) | 0;
@@ -10,107 +11,154 @@ export const mulberry = (seed: number) => () => {
   return ((t ^ (t >>> 14)) >>> 0) / 4294967296;
 };
 
+/** 面 1 つの注文。部屋の形と、箱の数・押し数・曲がり回数・詰みやすさ・探索ノード数の範囲。 */
 export interface Spec {
-  name: string;
-  trick: string;
-  w: number;
-  h: number;
-  boxes: [number, number];
-  /** 逆再生で調べる状態数の上限 */
-  maxStates: number;
-  /** 採用する最少の押し数の範囲 */
+  room: string;
+  boxes: number;
+  /** 最少の押し数（par）の範囲 */
   pushes: [number, number];
-  /** 内側の壁ブロックの数 */
-  blocks: [number, number];
-  /** 引くときに向きを変えない（まっすぐ押す面） */
-  straight?: boolean;
-  /** 最初の状態で、押すと詰む手の割合の下限 */
-  trapMin?: number;
+  /** 押し手の曲がり回数（同じ箱を続けて押すとき向きが変わった回数の合計）の範囲 */
+  turns: [number, number];
   /** ソルバーの探索ノード数の範囲 */
   nodes: [number, number];
+  /** 最初の状態で、押すと詰む手の割合の下限（壁ぎわの罠） */
+  trapMin?: number;
+  /** 逆再生で調べる状態数の上限 */
+  maxStates: number;
 }
 
-export const SPECS: Spec[] = [
-  { name: 'おして はこぶ', trick: 'はこを まっすぐ おす', w: 7, h: 6, boxes: [1, 1], maxStates: 20000, pushes: [2, 3], blocks: [0, 1], straight: true, nodes: [1, 9999] },
-  { name: 'かどを まがる', trick: 'うしろへ まわりこんで おす', w: 7, h: 7, boxes: [1, 1], maxStates: 20000, pushes: [3, 8], blocks: [1, 3], nodes: [1, 9999] },
-  { name: 'かべぎわ ちゅうい', trick: 'かべに くっつくと おせない', w: 7, h: 7, boxes: [1, 1], maxStates: 20000, pushes: [4, 10], blocks: [2, 4], trapMin: 0.15, nodes: [1, 9999] },
-  { name: 'ふたつの はこ', trick: 'じゅんばんを かんがえる', w: 7, h: 7, boxes: [2, 2], maxStates: 20000, pushes: [6, 12], blocks: [1, 4], nodes: [1, 30000] },
-  { name: 'ひろい へや', trick: 'じゃまな はこを どかす', w: 8, h: 8, boxes: [2, 2], maxStates: 30000, pushes: [8, 16], blocks: [2, 5], nodes: [1, 60000] },
-  { name: 'みっつの はこ', trick: 'さきに いちばん おくを', w: 8, h: 8, boxes: [3, 3], maxStates: 60000, pushes: [10, 20], blocks: [2, 5], nodes: [1, 30000] },
-  { name: 'おおきな ひっこし', trick: 'ぐるっと まわって おす', w: 9, h: 9, boxes: [3, 3], maxStates: 100000, pushes: [12, 24], blocks: [3, 6], nodes: [1, 30000] },
-  { name: 'ひっこし めいじん', trick: 'ぜんぶ つかって', w: 10, h: 10, boxes: [3, 3], maxStates: 60000, pushes: [16, 32], blocks: [3, 7], nodes: [1, 40000] },
+export interface WorldSpec {
+  name: string;
+  trick: string;
+  levels: Spec[];
+}
+
+const S = (room: string, boxes: number, pushes: [number, number], turns: [number, number], nodes: [number, number], trapMin?: number): Spec => ({
+  room,
+  boxes,
+  pushes,
+  turns,
+  nodes,
+  trapMin,
+  maxStates: boxes === 1 ? 20000 : boxes === 2 ? 40000 : boxes === 3 ? 80000 : 120000,
+});
+
+export const WORLD_SPECS: WorldSpec[] = [
+  {
+    name: 'はじめての ひっこし',
+    trick: 'おす → まがる → かべぎわ',
+    levels: [
+      S('ろうか', 1, [3, 3], [0, 0], [1, 99]),
+      S('L7', 1, [4, 4], [1, 1], [1, 99]),
+      S('くし7', 1, [5, 5], [1, 1], [1, 99], 0.12),
+      S('はしら7', 1, [6, 6], [1, 2], [1, 99], 0.2),
+      S('わ8', 1, [7, 7], [2, 3], [1, 99], 0.1),
+    ],
+  },
+  {
+    name: 'かどを まがる',
+    trick: 'うしろへ まわりこんで おす',
+    levels: [
+      S('U7', 1, [5, 5], [1, 1], [1, 99]),
+      S('Z7', 1, [5, 5], [2, 2], [1, 99]),
+      S('ほらあな8', 1, [6, 7], [2, 3], [1, 99]),
+      S('S9', 1, [7, 8], [3, 4], [1, 99]),
+      S('ほらあな9', 1, [8, 9], [3, 5], [1, 99]),
+    ],
+  },
+  {
+    name: 'かべぎわ ちゅうい',
+    trick: 'かべに くっつくと おせない',
+    levels: [
+      S('L8', 1, [6, 6], [2, 2], [1, 99], 0.12),
+      S('ふたへや8', 1, [7, 7], [2, 2], [1, 99], 0.12),
+      S('ダンベル9', 1, [8, 8], [2, 2], [1, 99], 0.12),
+      S('H10', 1, [9, 9], [2, 2], [1, 99], 0.12),
+      S('ほらあな10', 1, [10, 11], [2, 4], [1, 99], 0.1),
+    ],
+  },
+  {
+    name: 'ふたつの はこ',
+    trick: 'じゅんばんを かんがえる',
+    levels: [
+      S('T7', 2, [6, 7], [0, 99], [10, 99999]),
+      S('はしら7', 2, [7, 8], [0, 99], [20, 99999]),
+      S('まる7', 2, [8, 8], [0, 99], [40, 99999]),
+      S('L7', 2, [9, 10], [0, 99], [80, 99999]),
+      S('くし7', 2, [10, 11], [0, 99], [1, 99999]),
+    ],
+  },
+  {
+    name: 'ひろい へや',
+    trick: 'じゃまな はこを どかす',
+    levels: [
+      S('じゅうじ8', 2, [9, 10], [0, 99], [40, 99999]),
+      S('だんだん8', 2, [10, 11], [0, 99], [80, 99999]),
+      S('ほらあな8', 2, [11, 12], [0, 99], [150, 99999]),
+      S('わ8', 2, [12, 13], [0, 99], [200, 99999]),
+      S('L8', 2, [13, 15], [0, 99], [100, 99999]),
+    ],
+  },
+  {
+    name: 'みっつの はこ',
+    trick: 'さきに いちばん おくを',
+    levels: [
+      S('じゅうじ8', 3, [9, 10], [0, 99], [100, 99999]),
+      S('ふたへや8', 3, [11, 12], [0, 99], [300, 99999]),
+      S('わ8', 3, [13, 14], [0, 99], [600, 99999]),
+      S('ほらあな8', 3, [14, 16], [0, 99], [1000, 99999]),
+      S('だんだん8', 4, [13, 16], [0, 99], [1500, 150000]),
+    ],
+  },
+  {
+    name: 'おおきな ひっこし',
+    trick: 'ぐるっと まわって おす',
+    levels: [
+      S('あれい9', 3, [12, 13], [0, 99], [300, 99999]),
+      S('ダンベル9', 3, [14, 16], [0, 99], [1000, 99999]),
+      S('S9', 3, [15, 17], [0, 99], [2000, 99999]),
+      S('ほらあな9', 4, [14, 17], [0, 99], [2500, 150000]),
+      S('あれい9', 4, [16, 19], [0, 99], [5000, 150000]),
+    ],
+  },
+  {
+    name: 'ひっこし めいじん',
+    trick: 'ぜんぶ つかって',
+    levels: [
+      S('H10', 3, [17, 19], [0, 99], [2000, 99999]),
+      S('じゅうじ10', 3, [18, 22], [0, 99], [3000, 99999]),
+      S('ほらあな10', 4, [17, 20], [0, 99], [6000, 150000]),
+      S('T10', 4, [19, 24], [0, 99], [8000, 150000]),
+      S('そうこ10', 4, [20, 26], [0, 99], [8000, 150000]),
+    ],
+  },
 ];
+
+/** 体感の難しさ: par に、曲がり回数と探索ノード数（対数）を足したもの。ワールド内でこれが増えていくように面を選ぶ。 */
+export const difficulty = (par: number, turns: number, nodes: number): number => par + 2 * turns + 3 * Math.log2(nodes + 1);
 
 export interface Gen {
   rows: string[];
   par: number;
   steps: number;
   nodes: number;
+  turns: number;
   trap: number;
   score: number;
 }
 
-/** 部屋の形: 外周は壁。角を欠き、内側に壁ブロックを置く。 */
-function makeRoom(rnd: () => number, sp: Spec): Uint8Array | null {
-  const { w, h } = sp;
-  const wall = new Uint8Array(w * h);
-  for (let y = 0; y < h; y++) for (let x = 0; x < w; x++) if (x === 0 || y === 0 || x === w - 1 || y === h - 1) wall[y * w + x] = 1;
-  const int = (lo: number, hi: number): number => lo + ((rnd() * (hi - lo + 1)) | 0);
-  // 角を欠く
-  const chops = int(0, 2);
-  for (let k = 0; k < chops; k++) {
-    const cw = int(1, Math.max(1, Math.floor(w / 3)));
-    const ch = int(1, Math.max(1, Math.floor(h / 3)));
-    const left = rnd() < 0.5;
-    const top = rnd() < 0.5;
-    for (let y = 0; y < ch; y++) {
-      for (let x = 0; x < cw; x++) {
-        const xx = left ? 1 + x : w - 2 - x;
-        const yy = top ? 1 + y : h - 2 - y;
-        wall[yy * w + xx] = 1;
-      }
-    }
+/** 押し手の列から、同じ箱を続けて押すときに向きが変わった回数を数える。 */
+export function turnsOf(b: ReturnType<typeof parseRows>, pushList: { from: number; dir: number }[]): number {
+  const pos = b.boxes.slice();
+  const last: number[] = pos.map(() => -1);
+  let turns = 0;
+  for (const ps of pushList) {
+    const i = pos.indexOf(ps.from);
+    if (last[i]! >= 0 && last[i] !== ps.dir) turns++;
+    last[i] = ps.dir;
+    pos[i] = ps.from + DX[ps.dir]! + DY[ps.dir]! * b.w;
   }
-  // 内側の壁ブロック
-  const nb = int(sp.blocks[0], sp.blocks[1]);
-  for (let k = 0; k < nb; k++) {
-    const bw = rnd() < 0.3 ? 2 : 1;
-    const bh = rnd() < 0.3 ? 2 : 1;
-    const x0 = int(2, w - 2 - bw);
-    const y0 = int(2, h - 2 - bh);
-    for (let y = 0; y < bh; y++) for (let x = 0; x < bw; x++) wall[(y0 + y) * w + x0 + x] = 1;
-  }
-  // いちばん大きい床の連なりだけ残す
-  const comp = new Int16Array(w * h).fill(-1);
-  const sizes: number[] = [];
-  for (let i = 0; i < w * h; i++) {
-    if (wall[i] || comp[i]! >= 0) continue;
-    const id = sizes.length;
-    let n = 0;
-    const q = [i];
-    comp[i] = id;
-    for (let qi = 0; qi < q.length; qi++) {
-      const p = q[qi]!;
-      n++;
-      const x = p % w;
-      const y = (p / w) | 0;
-      for (let d = 0; d < 4; d++) {
-        const nx = x + DX[d]!;
-        const ny = y + DY[d]!;
-        const m = ny * w + nx;
-        if (nx < 0 || ny < 0 || nx >= w || ny >= h || wall[m] || comp[m]! >= 0) continue;
-        comp[m] = id;
-        q.push(m);
-      }
-    }
-    sizes.push(n);
-  }
-  if (!sizes.length) return null;
-  const big = sizes.indexOf(Math.max(...sizes));
-  for (let i = 0; i < w * h; i++) if (!wall[i] && comp[i] !== big) wall[i] = 1;
-  const floor = sizes[big]!;
-  if (floor < (w - 2) * (h - 2) * 0.55) return null;
-  return wall;
+  return turns;
 }
 
 interface RState {
@@ -143,10 +191,11 @@ function reverseLevels(w: number, h: number, wall: Uint8Array, goals: number[], 
     if (wall[i] || occ[i] || seenRegion.has(i)) continue;
     const d = reach(fake, i, occ);
     let m = -1;
-    for (let j = 0; j < d.length; j++) if (d[j]! >= 0) {
-      seenRegion.add(j);
-      if (m < 0) m = j;
-    }
+    for (let j = 0; j < d.length; j++)
+      if (d[j]! >= 0) {
+        seenRegion.add(j);
+        if (m < 0) m = j;
+      }
     first.push({ boxes: g0, canon: m });
     seen.add(enc(g0, m));
   }
@@ -200,26 +249,28 @@ function reverseLevels(w: number, h: number, wall: Uint8Array, goals: number[], 
 export function generate(sp: Spec, seed: number): Gen | null {
   const rnd = mulberry(seed);
   const int = (lo: number, hi: number): number => lo + ((rnd() * (hi - lo + 1)) | 0);
-  const { w, h } = sp;
-  const wall = makeRoom(rnd, sp);
-  if (!wall) return null;
+  const room = ROOMS[sp.room]!;
+  const h = room.length;
+  const w = room[0]!.length;
+  const wall = new Uint8Array(w * h);
   const floors: number[] = [];
-  for (let i = 0; i < w * h; i++) if (!wall[i]) floors.push(i);
-  const n = int(sp.boxes[0], sp.boxes[1]);
-  if (floors.length < n + 4) return null;
+  for (let y = 0; y < h; y++)
+    for (let x = 0; x < w; x++) {
+      if (room[y]![x] === '#') wall[y * w + x] = 1;
+      else floors.push(y * w + x);
+    }
+  if (floors.length < sp.boxes + 4) return null;
   const pool = floors.slice();
   const goals: number[] = [];
-  for (let k = 0; k < n; k++) goals.push(pool.splice((rnd() * pool.length) | 0, 1)[0]!);
+  for (let k = 0; k < sp.boxes; k++) goals.push(pool.splice((rnd() * pool.length) | 0, 1)[0]!);
   const goalMap = new Uint8Array(w * h);
   for (const g of goals) goalMap[g] = 1;
   const layers = reverseLevels(w, h, wall, goals, sp.maxStates);
   const maxD = layers.length - 1;
   if (maxD < sp.pushes[0]) return null;
   const hiD = Math.min(sp.pushes[1], maxD);
-  // 深い面ほど欲しいので、上のほうに寄せて深さを選ぶ。条件に合う状態が見つかるまで数回試す。
-  for (let tryN = 0; tryN < 10; tryN++) {
-    const r = rnd();
-    const depth = hiD - Math.floor(r * r * (hiD - sp.pushes[0] + 1));
+  for (let tryN = 0; tryN < 12; tryN++) {
+    const depth = int(sp.pushes[0], hiD);
     const layer = layers[depth]!;
     const st = layer[(rnd() * layer.length) | 0]!;
     if (st.boxes.some((p) => goalMap[p])) continue;
@@ -232,14 +283,15 @@ export function generate(sp: Spec, seed: number): Gen | null {
     const player = cells[(rnd() * cells.length) | 0]!;
     const rows = toRows(w, h, wall, goalMap, st.boxes, player);
     const b = parseRows(rows);
-    const s = solve(b, { maxNodes: sp.nodes[1] });
+    const s = solve(b, { maxNodes: Math.min(sp.nodes[1], 150000) });
     if (!s.ok || s.pushes !== depth) continue;
     if (s.nodes < sp.nodes[0] || s.nodes > sp.nodes[1]) continue;
-    if (sp.straight && s.pushList.some((p) => p.dir !== s.pushList[0]!.dir)) continue;
+    const turns = turnsOf(b, s.pushList);
+    if (turns < sp.turns[0] || turns > sp.turns[1]) continue;
     const trap = trapRatio(b, s.pushList);
     if (sp.trapMin !== undefined && trap < sp.trapMin) continue;
-    const score = s.pushes + 6 * Math.log10(Math.max(1, s.nodes)) + 10 * trap;
-    return { rows, par: s.pushes, steps: s.steps, nodes: s.nodes, trap: Math.round(trap * 1000) / 1000, score: Math.round(score * 100) / 100 };
+    const score = s.pushes + 2 * turns + 6 * Math.log10(Math.max(1, s.nodes)) + 10 * trap;
+    return { rows, par: s.pushes, steps: s.steps, nodes: s.nodes, turns, trap: Math.round(trap * 1000) / 1000, score: Math.round(score * 100) / 100 };
   }
   return null;
 }

@@ -1,6 +1,8 @@
 import { ALL_LEVELS } from '../levels.ts';
 
-const KEY = 'nekohikkoshi:v1';
+// v2: 面を作り直した（2026-11-29）ので、v1 の記録は引き継がない（面番号が同じでも中身が別物のため）。
+const KEY = 'nekohikkoshi:v2';
+const TIPS_KEY = 'nekohikkoshi:tips:v2';
 type Rec = { stars: 1 | 2 | 3; pushes: number };
 
 /** 保存できない環境（プライベートモードなど）でも落ちないように、メモリへ逃がす。 */
@@ -32,6 +34,7 @@ const kv = {
 export class Progress {
   private data: Record<string, Rec> = {};
   constructor() {
+    kv.del('nekohikkoshi:v1');
     try {
       const raw = kv.get(KEY);
       const p = raw ? (JSON.parse(raw) as Record<string, Rec>) : {};
@@ -77,6 +80,7 @@ export class Progress {
   clear(): void {
     this.data = {};
     kv.del(KEY);
+    kv.del(TIPS_KEY);
   }
 }
 
@@ -93,5 +97,16 @@ export const settings = {
   },
   setDpad(v: boolean): void {
     kv.set('nekohikkoshi:dpad', v ? '1' : '0');
+  },
+};
+
+/** 面ごとの最初のひとこと（出したら覚えて、2 回目からは出さない）。 */
+export const tips = {
+  seen(id: string): boolean {
+    return (kv.get(TIPS_KEY) ?? '').split(',').includes(id);
+  },
+  mark(id: string): void {
+    const cur = (kv.get(TIPS_KEY) ?? '').split(',').filter(Boolean);
+    if (!cur.includes(id)) kv.set(TIPS_KEY, [...cur, id].join(','));
   },
 };
