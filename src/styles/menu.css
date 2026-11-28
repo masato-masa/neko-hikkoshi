@@ -1,0 +1,57 @@
+.home-screen {
+  text-align: center;
+}
+.home-art {
+  position: relative;
+  width: 100%;
+  height: auto;
+}
+.home-title {
+  margin-bottom: 18px;
+  font-size: 2.1rem;
+  letter-spacing: 0.06em;
+}
+/* ホームの絵。ねこ・段ボール・目印が一列に並ぶ。 */
+.home-hero {
+  position: relative;
+  width: min(86vw, 320px);
+  aspect-ratio: 2 / 1;
+  margin: 0 auto;
+  background: linear-gradient(180deg, #fff7e8 0%, #fbf0d8 100%);
+  border-radius: 22px;
+  box-shadow: 0 4px 14px rgb(115 80 86 / 0.1);
+  overflow: hidden;
+}
+.home-hero .spr {
+  position: absolute;
+  top: 16%;
+  width: 26%;
+  height: auto;
+}
+.hero-cat {
+  left: 6%;
+  animation: bob 2.4s ease-in-out infinite;
+}
+.hero-box {
+  left: 37%;
+}
+.hero-mark {
+  left: 68%;
+}
+@keyframes bob {
+  50% {
+    transform: translateY(-4px) rotate(-3deg);
+  }
+}
+
+.world-head {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: baseline;
+  gap: 2px 10px;
+}
+.world-trick {
+  font-size: 12px;
+  font-weight: 400;
+  color: var(--muted);
+}

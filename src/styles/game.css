@@ -1,0 +1,269 @@
+/* プレイ画面。ヘッダー・丸ボタン・ツール行・シートは shared/chrome.css が持つ。 */
+
+.game-screen {
+  gap: 4px;
+  height: 100dvh;
+  min-height: 0;
+  overflow: hidden;
+  touch-action: none; /* 盤の操作で画面が動かない・ダブルタップで拡大しない */
+  -webkit-user-select: none;
+  user-select: none;
+  /* 盤を画面幅いっぱいに（共通の左右余白 16px → 8px） */
+  padding-left: calc(8px + env(safe-area-inset-left));
+  padding-right: calc(8px + env(safe-area-inset-right));
+  --chrome: 222px; /* ヘッダー + 案内の 1 行 + ツール行 */
+}
+.game-screen.with-dpad {
+  --chrome: 276px;
+}
+.status-bar .stat-num {
+  font-size: 18px;
+}
+
+.board-wrap {
+  flex: 1 1 0;
+  min-height: 0;
+  width: 100%;
+  display: grid;
+  place-items: center;
+}
+
+/* 盤。幅だけで寸法が決まり、操作では 1px も動かない（子は全部 absolute / grid の固定セル）。 */
+.board {
+  position: relative;
+  width: min(100%, calc((100dvh - var(--chrome)) * var(--cols) / var(--rows)));
+  aspect-ratio: var(--cols) / var(--rows);
+  touch-action: none;
+  cursor: grab;
+}
+.field {
+  position: relative;
+  width: 100%;
+  height: 100%;
+  display: grid;
+  grid-template-columns: repeat(var(--cols), 1fr);
+  grid-template-rows: repeat(var(--rows), 1fr);
+}
+
+/* マスは gap 無し。タイルは内側 1px の疑似要素で描く（ねこと箱の移動量が正確に 100% の倍数になる） */
+.cell {
+  position: relative;
+  min-width: 0;
+  min-height: 0;
+}
+.cell.floor::before,
+.cell.wall::before {
+  content: '';
+  position: absolute;
+  inset: 0.5px;
+  border-radius: 22%;
+}
+.cell.floor::before {
+  background: var(--floor);
+  box-shadow: inset 0 -2px 0 var(--floor-edge);
+}
+.cell.wall::before {
+  background: linear-gradient(180deg, var(--wall-top) 0 38%, var(--wall) 38% 100%);
+  box-shadow: 0 2px 0 var(--wall-edge);
+  inset: 0.5px 0.5px 2px;
+}
+
+.spr {
+  position: absolute;
+  left: 4%;
+  top: 2%;
+  width: 92%;
+  height: 92%;
+  pointer-events: none;
+  -webkit-user-drag: none;
+  z-index: 1;
+}
+.cell .mark-art {
+  left: 6%;
+  top: 6%;
+  width: 88%;
+  height: 88%;
+}
+.cell.spark::after {
+  content: '';
+  position: absolute;
+  inset: 6%;
+  border-radius: 30%;
+  border: 3px solid #ffd27a;
+  box-shadow: 0 0 10px 2px rgb(255 210 122 / 0.8);
+  z-index: 4;
+  animation: spark 650ms ease-out forwards;
+}
+@keyframes spark {
+  from {
+    transform: scale(0.6);
+    opacity: 1;
+  }
+  to {
+    transform: scale(1.55);
+    opacity: 0;
+  }
+}
+
+/* ねこと箱。位置は --x / --y（マス単位）。translate の % は自分の大きさ基準なので、マス幅ぴったり動く。 */
+.cat,
+.box {
+  position: absolute;
+  left: 0;
+  top: 0;
+  width: calc(100% / var(--cols));
+  height: calc(100% / var(--rows));
+  transform: translate(calc(var(--x, 0) * 100%), calc(var(--y, 0) * 100%));
+  transition-property: transform;
+  pointer-events: none;
+}
+.cat {
+  z-index: 6;
+  transition-timing-function: cubic-bezier(0.3, 0.7, 0.4, 1);
+}
+.box {
+  z-index: 3;
+  /* バネ: 少し行きすぎてから戻る */
+  transition-timing-function: cubic-bezier(0.34, 1.5, 0.6, 1);
+}
+.c-in,
+.b-in {
+  position: absolute;
+  inset: 0;
+  transform-origin: 50% 88%;
+}
+.cat .spr {
+  left: 3%;
+  top: 3%;
+  width: 94%;
+  height: 94%;
+  filter: drop-shadow(0 2px 0 rgb(115 80 86 / 0.18));
+}
+.box .spr {
+  left: 3%;
+  top: 3%;
+  width: 94%;
+  height: 94%;
+}
+.box.on .spr {
+  filter: brightness(1.12) saturate(1.05) drop-shadow(0 0 6px rgb(255 205 110 / 0.95));
+}
+.box.hint .spr {
+  animation: hintbox 700ms ease-in-out infinite alternate;
+}
+@keyframes hintbox {
+  to {
+    filter: drop-shadow(0 0 6px #ef8f7c) brightness(1.08);
+  }
+}
+.hint-arrow {
+  position: absolute;
+  left: 50%;
+  top: 50%;
+  width: 46%;
+  height: 46%;
+  margin: -23% 0 0 -23%;
+  transform: rotate(var(--deg, 0deg)) translateY(-135%);
+  animation: nudge 600ms ease-in-out infinite alternate;
+  filter: drop-shadow(0 1px 0 #fff);
+}
+.hint-arrow[hidden] {
+  display: none;
+}
+@keyframes nudge {
+  to {
+    transform: rotate(var(--deg, 0deg)) translateY(-165%);
+  }
+}
+
+/* 画面の端の 1 行（案内・詰んだかもの知らせ）。中身が空でも高さを取り、盤を動かさない。 */
+.note {
+  flex: none;
+  height: 26px;
+  margin: 0;
+  display: grid;
+  place-items: center;
+  font-size: 13px;
+  color: var(--muted);
+  text-align: center;
+  opacity: 0;
+  transition: opacity 240ms var(--ease);
+  pointer-events: none;
+  white-space: nowrap;
+}
+.note.show {
+  opacity: 1;
+}
+.note.warn {
+  color: var(--warn);
+  font-weight: 600;
+}
+
+/* 十字ボタン（設定でオンにしたときだけ） */
+.dpad {
+  display: none;
+  flex: none;
+  justify-content: center;
+  gap: 10px;
+  height: 46px;
+}
+.with-dpad .dpad {
+  display: flex;
+}
+.dp {
+  width: 56px;
+  height: 44px;
+  border: 0;
+  border-radius: 14px;
+  background: var(--surface-2);
+  color: var(--pill-fg);
+  font-size: 18px;
+  box-shadow: var(--shadow-xs);
+}
+.dp:active {
+  background: var(--line);
+}
+
+/* クリア */
+.message-card {
+  text-align: center;
+}
+.message-title {
+  margin: 0 0 4px;
+  font-size: 1.5rem;
+  font-weight: 700;
+  color: var(--title);
+}
+.stars {
+  display: flex;
+  justify-content: center;
+  gap: 6px;
+  font-size: 2.4rem;
+  margin: 2px 0;
+}
+.stars .star {
+  position: static;
+  display: inline-block;
+  clip-path: none;
+  background: none;
+  color: var(--star-off);
+  animation: starin 360ms var(--ease) both;
+  animation-delay: calc(var(--i) * 140ms + 120ms);
+}
+.stars .star.on {
+  color: var(--star);
+}
+@keyframes starin {
+  from {
+    transform: scale(0.3);
+    opacity: 0;
+  }
+}
+.message-moves {
+  margin: 0 0 12px;
+  color: var(--muted);
+}
+.message-buttons {
+  display: grid;
+  gap: 8px;
+}

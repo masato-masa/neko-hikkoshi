@@ -1,0 +1,54 @@
+/* 共通のクロームは shared/ にある（出どころは C:\claude\shared-ui）。ここはこのゲームの色と外枠。 */
+@import './shared/tokens.css';
+@import './shared/chrome.css';
+
+:root {
+  --level-cols: 5;
+  /* 盤の色: 床はあたたかいクリーム、壁は木のブロック、目印は桃色。共通部分の色域は変えない。 */
+  --floor: #fbf4e4;
+  --floor-edge: #efe2c7;
+  --wall: #d8b896;
+  --wall-top: #e9d0b3;
+  --wall-edge: #b8946f;
+  --star: #f3c55a;
+  --star-off: #e4dcd5;
+  --radius: 14px;
+  --shadow: var(--shadow-xs);
+}
+
+html,
+body {
+  min-height: 100%;
+  overscroll-behavior: none;
+}
+
+.app {
+  max-width: 592px;
+  margin: 0 auto;
+}
+
+.star {
+  color: var(--star-off);
+}
+.star.on {
+  color: var(--star);
+}
+
+/* 1 ワールド 5 面を 1 行に並べる（320 幅でも収まるよう、カードの最小の高さを外す） */
+.level-card {
+  min-height: 0;
+  padding: 4px;
+  gap: 2px;
+}
+.level-num {
+  font-size: 1.35rem;
+}
+@media (max-width: 400px) {
+  .level-grid {
+    gap: 6px;
+  }
+  .level-stars {
+    font-size: 0.7rem;
+    letter-spacing: 0;
+  }
+}
